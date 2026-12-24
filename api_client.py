@@ -37,12 +37,18 @@ class InkJoyClient:
             return data.get('data', [])
         raise Exception(data.get('msg', '获取设备列表失败'))
 
-    def publish_image(self, device_id, image_data, filename='image.png'):
+    def publish_image(self, device_id, image_data, filename='image.png', adjust=None, timezone=None):
         mime = 'image/png' if filename.endswith('.png') else 'image/jpeg'
         files = {'file': (filename, image_data, mime)}
+        data = {}
+        if adjust:
+            data['adjust'] = str(adjust).strip().upper()
+        if timezone:
+            data['timezone'] = timezone
         resp = self.session.post(
             f'{self.server_url}/api/v1/devices/{device_id}/publish',
             files=files,
+            data=data or None,
             timeout=120,
         )
         resp.raise_for_status()

@@ -121,6 +121,15 @@ _PNG_BYTE_RATIO = 2.5
 _MAX_PNG_BYTES = 5 * 1024 * 1024
 
 
+def encode_image_for_publish(fileobj, ext):
+    """打开 NAS 原图，按 EXIF 转正后编码成推送用的 PNG/JPEG。不做本地裁切。"""
+    img = ensure_rgb(open_image(fileobj, ext))
+    output = BytesIO()
+    out_ext, mime = save_for_display(img, output)
+    output.seek(0)
+    return output.read(), out_ext, mime
+
+
 def save_for_display(img, output):
     """保存图片用于推送到墨水屏。优先 PNG 无损（消除 JPEG DCT 伪影），大图回退 JPEG。
     返回 (ext, mimetype)，如 ('png', 'image/png')。

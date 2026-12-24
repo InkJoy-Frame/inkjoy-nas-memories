@@ -10,7 +10,7 @@ from datetime import datetime
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from PIL import Image, ImageOps, ImageFilter
-from image_utils import IMAGE_EXTENSIONS, open_image, ensure_rgb, save_for_display
+from image_utils import IMAGE_EXTENSIONS, open_image, ensure_rgb, save_for_display, encode_image_for_publish
 from safe_files import MissingPath, UnsafePath, iter_regular_files, open_regular
 
 logger = logging.getLogger(__name__)
@@ -227,43 +227,67 @@ def execute_schedule(schedule_id):
             raise Exception(f'文件夹（含子文件夹）中没有图片: {schedule["folder_path"]}')
         logger.info(f'[schedule:{schedule_id}] selected: {image_rel}')
 
-        try:
-            fd = open_regular(_images_dir, image_rel)
-        except UnsafePath:
-            raise Exception('非法路径')
-        except MissingPath:
-            raise Exception('文件不存在')
-        with os.fdopen(fd, 'rb') as fh:
-            # open_image 已按 EXIF 转正；这里的尺寸是观看方向，后面再适配相框
-            img = ensure_rgb(open_image(fh, os.path.splitext(image_rel)[1]))
         device_width = schedule.get('device_width')
         device_height = schedule.get('device_height')
         resize_mode = schedule.get('resize_mode', 'crop')
-        proc_w, proc_h, orient = _processing_size(device_width, device_height, device_orientation)
+        isfr_adjust = {
+            'isfr_auto': 'AUTO',
+            'isfr_fill': 'FILL',
+            'isfr_crop': 'CROP',
+        }.get(resize_mode)
 
-        if proc_w and proc_h:
+        if isfr_adjust:
+            # ISFR 由云端按相框分辨率排版，这里只转正并编码原图
+            try:
+                fd = open_regular(_images_dir, image_rel)
+            except UnsafePath:
+                raise Exception('非法路径')
+            except MissingPath:
+                raise Exception('文件不存在')
+            with os.fdopen(fd, 'rb') as fh:
+                image_data, ext, _ = encode_image_for_publish(fh, os.path.splitext(image_rel)[1])
             logger.info(
-                f'[schedule:{schedule_id}] resize {img.size} → {proc_w}×{proc_h} '
-                f'(orient={device_orientation}) mode={resize_mode}'
+                f'[schedule:{schedule_id}] ISFR {isfr_adjust} original encoded as {ext}, '
+                f'size={len(image_data)} bytes'
             )
+        else:
+            try:
+                fd = open_regular(_images_dir, image_rel)
+            except UnsafePath:
+                raise Exception('非法路径')
+            except MissingPath:
+                raise Exception('文件不存在')
+            with os.fdopen(fd, 'rb') as fh:
+                # open_image 已按 EXIF 转正；这里的尺寸是观看方向，后面再适配相框
+                img = ensure_rgb(open_image(fh, os.path.splitext(image_rel)[1]))
+            proc_w, proc_h, orient = _processing_size(device_width, device_height, device_orientation)
 
-            if resize_mode == 'crop':
-                img = ImageOps.fit(img, (proc_w, proc_h), Image.LANCZOS)
-            elif resize_mode == 'blur':
-                img = _apply_blur_fill(img, proc_w, proc_h)
-            else:
-                img = img.resize((proc_w, proc_h), Image.LANCZOS)
+            if proc_w and proc_h:
+                logger.info(
+                    f'[schedule:{schedule_id}] resize {img.size} → {proc_w}×{proc_h} '
+                    f'(orient={device_orientation}) mode={resize_mode}'
+                )
 
-            img = _rotate_to_device(img, orient)
+                if resize_mode == 'crop':
+                    img = ImageOps.fit(img, (proc_w, proc_h), Image.LANCZOS)
+                elif resize_mode == 'blur':
+                    img = _apply_blur_fill(img, proc_w, proc_h)
+                else:
+                    img = img.resize((proc_w, proc_h), Image.LANCZOS)
 
-        output = BytesIO()
-        ext, mimetype = save_for_display(img, output)
-        output.seek(0)
-        image_data = output.read()
-        logger.info(f'[schedule:{schedule_id}] image encoded as {ext}, size={len(image_data)} bytes')
+                img = _rotate_to_device(img, orient)
+
+            output = BytesIO()
+            ext, mimetype = save_for_display(img, output)
+            output.seek(0)
+            image_data = output.read()
+            logger.info(f'[schedule:{schedule_id}] image encoded as {ext}, size={len(image_data)} bytes')
 
         logger.info(f'[schedule:{schedule_id}] publishing')
-        client.publish_image(schedule['device_id'], image_data, filename=f'image.{ext}')
+        client.publish_image(
+            schedule['device_id'], image_data, filename=f'image.{ext}',
+            adjust=isfr_adjust, timezone=_tz,
+        )
         update_schedule_run_status(schedule_id, 'success')
         logger.info(f'[schedule:{schedule_id}] DONE OK')
 

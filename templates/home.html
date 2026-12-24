@@ -57,15 +57,33 @@
         <div class="device-card-grid" id="qpDeviceGrid"></div>
       </div>
 
+      <div class="qp-layout-row">
+        <label for="qpLayoutMode" data-i18n="bind.resize">Fill Mode</label>
+        <select id="qpLayoutMode" class="ink-modal-input" onchange="qpOnLayoutModeChanged()">
+          <option value="local_crop" data-i18n="sched.resize.crop">Local Crop</option>
+          <option value="local_fill" data-i18n="sched.resize.blur">Local Fill</option>
+          <option value="isfr_auto" data-i18n="sched.resize.isfr.auto">ISFR AUTO</option>
+          <option value="isfr_fill" data-i18n="sched.resize.isfr.fill">ISFR FILL</option>
+          <option value="isfr_crop" data-i18n="sched.resize.isfr.crop">ISFR CROP</option>
+        </select>
+        <div class="qp-layout-hint" id="qpLayoutHint"></div>
+      </div>
+
       <div id="qpPreviewCard" style="display:none;margin-top:1rem">
-        <div class="qp-zoom-hint" data-i18n="qp.zoom.hint">💡 Scroll to zoom, drag to position</div>
+        <div class="qp-zoom-hint" id="qpZoomHint">💡 Scroll to zoom, drag to position</div>
         <div id="qpCropperClip">
           <div id="qpFrameOverlay"></div>
           <div class="qp-cropper-wrapper">
             <img id="qpCropImage" src="" alt="">
           </div>
         </div>
-        <div class="qp-toolbar">
+        <div id="qpIsfrPreview" style="display:none">
+          <div id="qpIsfrFrame">
+            <img id="qpIsfrBg" alt="">
+            <img id="qpIsfrFg" alt="">
+          </div>
+        </div>
+        <div class="qp-toolbar" id="qpLocalToolbar">
           <button class="btn-sm-outline" onclick="qpToggleRotation()">🔄 <span data-i18n="qp.rotate">Rotate</span></button>
         </div>
       </div>
@@ -125,8 +143,11 @@
         <div class="wizard-form-group">
           <label data-i18n="bind.resize">Fill Mode</label>
           <select id="wizardResize">
-            <option value="blur" data-i18n="sched.resize.blur">Blur Fill</option>
-            <option value="crop" data-i18n="sched.resize.crop">Center Crop</option>
+            <option value="blur" data-i18n="sched.resize.blur">Local Fill</option>
+            <option value="crop" data-i18n="sched.resize.crop">Local Crop</option>
+            <option value="isfr_auto" data-i18n="sched.resize.isfr.auto">ISFR AUTO</option>
+            <option value="isfr_fill" data-i18n="sched.resize.isfr.fill">ISFR FILL</option>
+            <option value="isfr_crop" data-i18n="sched.resize.isfr.crop">ISFR CROP</option>
           </select>
         </div>
       </div>
@@ -383,11 +404,32 @@ function renderAlbumCard(album) {
 
 // ── 设备绑定行渲染 ───────────────────────────────────────────────────────────
 
+var RESIZE_MODES = ['blur', 'crop', 'isfr_auto', 'isfr_fill', 'isfr_crop'];
+
+function resizeOptionLabel(m) {
+  return ({
+    blur: t('sched.resize.blur'),
+    crop: t('sched.resize.crop'),
+    isfr_auto: t('sched.resize.isfr.auto'),
+    isfr_fill: t('sched.resize.isfr.fill'),
+    isfr_crop: t('sched.resize.isfr.crop'),
+  })[m] || m;
+}
+
 function resizeLabel(m) {
   return ({
     blur: t('sched.resize.blur.short'),
     crop: t('sched.resize.crop.short'),
+    isfr_auto: t('sched.resize.isfr.auto.short'),
+    isfr_fill: t('sched.resize.isfr.fill.short'),
+    isfr_crop: t('sched.resize.isfr.crop.short'),
   })[m] || m;
+}
+
+function resizeOptionsHtml(selected) {
+  return RESIZE_MODES.map(function(m) {
+    return '<option value="' + m + '"' + (selected === m ? ' selected' : '') + '>' + resizeOptionLabel(m) + '</option>';
+  }).join('');
 }
 
 function fmtNextRun(isoStr) {
@@ -911,8 +953,7 @@ async function addBinding(albumId) {
     +   '<div style="flex:1;min-width:120px">'
     +     '<div style="font-size:13px;font-weight:600;color:#475569;margin-bottom:.375rem">' + t('bind.resize') + '</div>'
     +     '<select id="bindResize" class="ink-modal-input" style="margin-top:0">'
-    +       '<option value="blur">' + t('sched.resize.blur') + '</option>'
-    +       '<option value="crop">' + t('sched.resize.crop') + '</option>'
+    +       resizeOptionsHtml('blur')
     +     '</select>'
     +   '</div>'
     + '</div>';
@@ -1021,7 +1062,8 @@ async function toggleResizeMode(scheduleId) {
   var s = findScheduleById(scheduleId);
   if (!s) return;
 
-  var newMode = s.resize_mode === 'blur' ? 'crop' : 'blur';
+  var idx = RESIZE_MODES.indexOf(s.resize_mode);
+  var newMode = RESIZE_MODES[(idx + 1) % RESIZE_MODES.length];
   var resp = await fetch('/api/schedules/' + scheduleId, {
     method: 'PUT',
     headers: {'Content-Type': 'application/json'},
@@ -1033,8 +1075,6 @@ async function toggleResizeMode(scheduleId) {
 }
 
 function _scheduleFormHtml(prefix, timeVal, resizeMode) {
-  var sel = function(val) { return resizeMode === val ? ' selected' : ''; };
-
   return ''
     + '<div style="display:flex;gap:1rem;flex-wrap:wrap">'
     +   '<div style="flex:1;min-width:120px">'
@@ -1044,8 +1084,7 @@ function _scheduleFormHtml(prefix, timeVal, resizeMode) {
     +   '<div style="flex:1;min-width:120px">'
     +     '<div style="font-size:13px;font-weight:600;color:#475569;margin-bottom:.375rem">' + t('bind.resize') + '</div>'
     +     '<select id="' + prefix + 'TimeResize" class="ink-modal-input" style="margin-top:0">'
-    +       '<option value="blur"' + sel('blur') + '>' + t('sched.resize.blur') + '</option>'
-    +       '<option value="crop"' + sel('crop') + '>' + t('sched.resize.crop') + '</option>'
+    +       resizeOptionsHtml(resizeMode)
     +     '</select>'
     +   '</div>'
     + '</div>';
@@ -1266,6 +1305,46 @@ let _qpIsAdjusting = false;
 let _qpSettleTimer = null;
 let _qpCropListener = null;
 
+function qpCurrentLayout() {
+  var el = document.getElementById('qpLayoutMode');
+  return el ? el.value : 'local_crop';
+}
+
+function qpIsIsfrLayout(mode) {
+  return mode === 'isfr_auto' || mode === 'isfr_fill' || mode === 'isfr_crop';
+}
+
+function qpAdjustFromLayout(mode) {
+  if (mode === 'isfr_auto') return 'AUTO';
+  if (mode === 'isfr_fill') return 'FILL';
+  if (mode === 'isfr_crop') return 'CROP';
+  return '';
+}
+
+function qpLayoutHintText(mode) {
+  if (mode === 'local_fill') return t('qp.layout.local_fill.hint');
+  if (qpIsIsfrLayout(mode)) return t('qp.layout.isfr.hint');
+  return t('qp.layout.local_crop.hint');
+}
+
+function qpSyncLayoutUi() {
+  var mode = qpCurrentLayout();
+  var hint = document.getElementById('qpLayoutHint');
+  if (hint) hint.textContent = qpLayoutHintText(mode);
+  var zoomHint = document.getElementById('qpZoomHint');
+  if (zoomHint) {
+    zoomHint.textContent = mode === 'local_fill' ? t('qp.zoom.hint.fill') : t('qp.zoom.hint.crop');
+    zoomHint.style.display = qpIsIsfrLayout(mode) ? 'none' : '';
+  }
+  var toolbar = document.getElementById('qpLocalToolbar');
+  if (toolbar) toolbar.style.display = qpIsIsfrLayout(mode) ? 'none' : '';
+}
+
+function qpOnLayoutModeChanged() {
+  qpSyncLayoutUi();
+  qpMaybeInitPreview();
+}
+
 // ── Cropper 核心函数（移植自 webtool ImageCropper.js） ───────────────────
 
 function qpDrawCover(ctx, img, W, H, rotate) {
@@ -1300,14 +1379,41 @@ function qpGenBlurUrl(img, rotate) {
   return c.toDataURL('image/jpeg', 0.7);
 }
 
+function qpFitContain() {
+  if (!_qpCropper) return;
+  var cbd = _qpCropper.getCropBoxData();
+  var imageData = _qpCropper.getImageData();
+  var rotate = ((imageData.rotate || 0) % 180 + 180) % 180;
+  var natW = rotate === 90 ? imageData.naturalHeight : imageData.naturalWidth;
+  var natH = rotate === 90 ? imageData.naturalWidth : imageData.naturalHeight;
+  if (!natW || !natH) return;
+  var scale = Math.min(cbd.width / natW, cbd.height / natH);
+  _qpIsAdjusting = true;
+  _qpCropper.zoomTo(scale);
+  var cd = _qpCropper.getCanvasData();
+  _qpCropper.setCanvasData({
+    left: cbd.left + (cbd.width - cd.width) / 2,
+    top: cbd.top + (cbd.height - cd.height) / 2,
+    width: cd.width,
+    height: cd.height,
+  });
+  _qpIsAdjusting = false;
+}
+
 function qpEnforceConstraints() {
   if (_qpIsAdjusting || !_qpCropper) return;
 
   var cd = _qpCropper.getCanvasData();
   var cbd = _qpCropper.getCropBoxData();
   var nW = cd.width, nH = cd.height;
+  var cover = qpCurrentLayout() === 'local_crop';
 
-  if (cd.width < cbd.width && cd.height < cbd.height) {
+  if (cover) {
+    if (cd.width < cbd.width || cd.height < cbd.height) {
+      var kCover = Math.max(cbd.width / cd.width, cbd.height / cd.height);
+      nW = cd.width * kCover; nH = cd.height * kCover;
+    }
+  } else if (cd.width < cbd.width && cd.height < cbd.height) {
     var k = Math.min(cbd.width / cd.width, cbd.height / cd.height);
     nW = cd.width * k; nH = cd.height * k;
   }
@@ -1391,9 +1497,12 @@ function qpInitCropper(imgEl, dev) {
           qpUpdateOverlay();
         };
         imgEl.addEventListener('crop', _qpCropListener);
+        if (qpCurrentLayout() === 'local_fill') qpFitContain();
+        qpEnforceConstraints();
         qpUpdateOverlay();
       },
     });
+    _qpCropper._qpLayout = qpCurrentLayout();
   };
 
   if (imgEl.complete && imgEl.naturalWidth > 0) {
@@ -1492,6 +1601,9 @@ function qpReset() {
   qpSelectedPath = null;
   qpPickedDevices = new Set();
   qpDestroyCropper();
+  var layout = document.getElementById('qpLayoutMode');
+  if (layout) layout.value = 'local_crop';
+  qpSyncLayoutUi();
   document.getElementById('qpPreviewCard').style.display = 'none';
   qpResetPushBtn();
 }
@@ -1644,8 +1756,34 @@ function qpGetFirstDevice() {
   return qpPickedDevices.values().next().value || null;
 }
 
+function qpShowIsfrPreview(dev) {
+  var mode = qpCurrentLayout();
+  var clip = document.getElementById('qpCropperClip');
+  var preview = document.getElementById('qpIsfrPreview');
+  var frame = document.getElementById('qpIsfrFrame');
+  var bg = document.getElementById('qpIsfrBg');
+  var fg = document.getElementById('qpIsfrFg');
+  var src = '/api/image?path=' + encodeURIComponent(qpSelectedPath);
+  var size = orientedSize(dev) || { w: 3, h: 4 };
+
+  qpDestroyCropper();
+  if (clip) clip.style.display = 'none';
+  if (preview) preview.style.display = '';
+  if (frame) {
+    frame.style.aspectRatio = size.w + ' / ' + size.h;
+    frame.classList.toggle('is-landscape', size.w > size.h);
+  }
+  if (bg) bg.src = src;
+  if (fg) {
+    fg.src = src;
+    fg.className = mode === 'isfr_fill' ? 'is-contain' : 'is-cover';
+  }
+  if (bg) bg.style.display = mode === 'isfr_fill' ? '' : 'none';
+}
+
 function qpMaybeInitPreview() {
   var dev = qpGetFirstDevice();
+  qpSyncLayoutUi();
 
   if (!dev || !qpSelectedPath) {
     document.getElementById('qpPreviewCard').style.display = 'none';
@@ -1656,6 +1794,17 @@ function qpMaybeInitPreview() {
   var previewCard = document.getElementById('qpPreviewCard');
   previewCard.style.display = '';
 
+  var mode = qpCurrentLayout();
+  if (qpIsIsfrLayout(mode)) {
+    qpShowIsfrPreview(dev);
+    return;
+  }
+
+  var clip = document.getElementById('qpCropperClip');
+  var isfrPreview = document.getElementById('qpIsfrPreview');
+  if (clip) clip.style.display = '';
+  if (isfrPreview) isfrPreview.style.display = 'none';
+
   var imgEl = document.getElementById('qpCropImage');
   var newSrc = '/api/image?path=' + encodeURIComponent(qpSelectedPath);
   var sameImage = imgEl.src && imgEl.src.indexOf(encodeURIComponent(qpSelectedPath)) !== -1;
@@ -1664,8 +1813,9 @@ function qpMaybeInitPreview() {
   var size = orientedSize(dev);
   var newRatio = size ? size.w / size.h : 3 / 4;
   var ratioChanged = curRatio !== null && Math.abs(curRatio - newRatio) > 0.01;
+  var modeChanged = _qpCropper && _qpCropper._qpLayout !== mode;
 
-  if (sameImage && _qpCropper && !ratioChanged) return;
+  if (sameImage && _qpCropper && !ratioChanged && !modeChanged) return;
 
   qpDestroyCropper();
 
@@ -1674,7 +1824,10 @@ function qpMaybeInitPreview() {
 }
 
 async function qpDoPush() {
-  if (!qpSelectedPath || qpPickedDevices.size === 0 || !_qpCropper) return;
+  var layout = qpCurrentLayout();
+  var isfr = qpIsIsfrLayout(layout);
+  if (!qpSelectedPath || qpPickedDevices.size === 0) return;
+  if (!isfr && !_qpCropper) return;
 
   var btn = document.getElementById('qpPushBtn');
   btn.disabled = true;
@@ -1688,25 +1841,31 @@ async function qpDoPush() {
     var dev = devArr[i];
     btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> ' + t('qp.push.sending', {n: i + 1, total: devArr.length});
 
-    var canvas = qpGetOutputCanvas(dev);
-    if (!canvas) { failed.push(dev.deviceName || dev.deviceId); continue; }
-
-    var devCanvas = qpToDeviceCanvas(canvas, dev);
-
-    var size = orientedSize(dev) || { w: 480, h: 800 };
-    var usePng = size.w * size.h * 2.5 < 5 * 1024 * 1024;
-
-    var blob;
-    if (usePng) {
-      blob = await new Promise(function(r) { devCanvas.toBlob(r, 'image/png'); });
-    } else {
-      blob = await new Promise(function(r) { devCanvas.toBlob(r, 'image/jpeg', 0.92); });
-    }
-
     var form = new FormData();
     form.append('device_id', dev.deviceId);
-    form.append('file', blob, usePng ? 'push.png' : 'push.jpg');
-    form.append('pre_processed', '1');
+
+    if (isfr) {
+      form.append('path', qpSelectedPath);
+      form.append('adjust', qpAdjustFromLayout(layout));
+    } else {
+      var canvas = qpGetOutputCanvas(dev);
+      if (!canvas) { failed.push(dev.deviceName || dev.deviceId); continue; }
+
+      var devCanvas = qpToDeviceCanvas(canvas, dev);
+
+      var size = orientedSize(dev) || { w: 480, h: 800 };
+      var usePng = size.w * size.h * 2.5 < 5 * 1024 * 1024;
+
+      var blob;
+      if (usePng) {
+        blob = await new Promise(function(r) { devCanvas.toBlob(r, 'image/png'); });
+      } else {
+        blob = await new Promise(function(r) { devCanvas.toBlob(r, 'image/jpeg', 0.92); });
+      }
+
+      form.append('file', blob, usePng ? 'push.png' : 'push.jpg');
+      form.append('pre_processed', '1');
+    }
 
     try {
       var resp = await fetch('/api/upload', {method: 'POST', body: form});
@@ -1741,6 +1900,7 @@ async function qpDoPush() {
 // ── 初始化 ───────────────────────────────────────────────────────────────────
 devicesCache = loadDeviceCache() || [];
 refreshDevicesInBackground(false);
+qpSyncLayoutUi();
 loadAlbums().then(function() { qpInitPills(); });
 </script>
 {% endblock %}

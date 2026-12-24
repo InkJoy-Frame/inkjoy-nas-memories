@@ -5,8 +5,8 @@ Turn your NAS into an auto-play photo stream for InkJoy ePaper frames — pick f
 ## Features
 
 - Single-page UI — set up auto-play in a 4-step wizard (pick folders → pick frames → push settings → name it)
-- Daily scheduled push from NAS photo folders with three fill modes (blur fill / center crop / ISFR smart crop)
-- Quick push — browse photos and send one to any frame instantly
+- Daily scheduled push from NAS photo folders with local fill / local crop, plus ISFR AUTO / FILL / CROP
+- Quick push — browse photos and send one to any frame instantly, with the same layout choices
 - Auto server detection login (global / China)
 - English / Chinese UI
 
@@ -167,6 +167,6 @@ Based on [InkJoy Open API](https://openapi.inkjoyframe.com/):
 
 - `POST /api/v1/auth/login`
 - `GET /api/v1/devices`
-- `POST /api/v1/devices/{id}/publish`
+- `POST /api/v1/devices/{id}/publish` (`adjust`: `CROP` / `FILL` / `AUTO` for ISFR layout)
 
 

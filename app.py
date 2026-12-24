@@ -126,6 +126,8 @@ API_I18N = {
         'error.account_missing': 'Linked account not found',
         'error.folder_missing': 'Folder not found: {path}',
         'error.folder_empty': 'No images in folder (including subfolders): {path}',
+        'error.adjust_invalid': 'Image layout must be CROP, FILL, or AUTO',
+        'error.resize_invalid': 'Fill mode is not supported',
     },
     'zh': {
         'error.unauthorized': '未登录',
@@ -154,6 +156,8 @@ API_I18N = {
         'error.account_missing': '关联账号不存在',
         'error.folder_missing': '文件夹不存在: {path}',
         'error.folder_empty': '文件夹（含子文件夹）中没有图片: {path}',
+        'error.adjust_invalid': '图片版式只能是 CROP、FILL 或 AUTO',
+        'error.resize_invalid': '不支持的图片填充方式',
     },
 }
 
@@ -506,6 +510,39 @@ def _require_account_id():
     return None, _json_error('error.unauthorized', 401)
 
 
+ALLOWED_RESIZE_MODES = {'blur', 'crop', 'isfr_auto', 'isfr_fill', 'isfr_crop'}
+PUBLISH_ADJUST_VALUES = {'CROP', 'FILL', 'AUTO'}
+
+
+def _normalize_publish_adjust(value):
+    if value in (None, ''):
+        return None
+    text = str(value).strip().upper()
+    if text in PUBLISH_ADJUST_VALUES:
+        return text
+    return False
+
+
+def _normalize_resize_mode(value, default='crop'):
+    mode = str(value or default).strip() or default
+    if mode in ALLOWED_RESIZE_MODES:
+        return mode
+    return None
+
+
+def _publish_timezone():
+    return os.environ.get('TZ', 'Asia/Shanghai')
+
+
+def _encode_nas_image(rel_path):
+    from image_utils import encode_image_for_publish
+
+    fd = open_regular(IMAGES_DIR, rel_path)
+    ext = os.path.splitext(rel_path)[1]
+    with os.fdopen(fd, 'rb') as fh:
+        return encode_image_for_publish(fh, ext)
+
+
 def _validate_folder_paths(selected_folders):
     """校验文件夹路径合法性，非法时返回错误 response。"""
     for fp in selected_folders:
@@ -842,32 +879,56 @@ def api_upload():
         if not device_id:
             return _json_error('error.device_required')
 
+        adjust = _normalize_publish_adjust(request.form.get('adjust'))
+        if adjust is False:
+            return _json_error('error.adjust_invalid')
+
+        rel_path = str(request.form.get('path') or '').strip()
         file = request.files.get('file')
-        if not file:
-            return _json_error('error.file_required')
 
-        pre_processed = request.form.get('pre_processed') == '1'
-
-        if pre_processed:
-            raw = file.read()
-            ext = 'png' if file.content_type == 'image/png' else 'jpg'
+        if adjust:
+            if rel_path:
+                try:
+                    raw, ext, _ = _encode_nas_image(rel_path)
+                except UnsafePath:
+                    return _json_error('error.invalid_path')
+                except MissingPath:
+                    return _json_error('error.file_missing', 404)
+            elif file:
+                from image_utils import encode_image_for_publish
+                filename = file.filename or 'image.jpg'
+                raw, ext, _ = encode_image_for_publish(file.stream, os.path.splitext(filename)[1] or '.jpg')
+            else:
+                return _json_error('error.file_required')
         else:
-            img = ensure_rgb(apply_exif_orientation(Image.open(file.stream)))
+            if not file:
+                return _json_error('error.file_required')
 
-            dw = request.form.get('device_width', type=int)
-            dh = request.form.get('device_height', type=int)
+            pre_processed = request.form.get('pre_processed') == '1'
 
-            if dw and dh:
-                img = ImageOps.fit(img, (dw, dh), Image.LANCZOS)
+            if pre_processed:
+                raw = file.read()
+                ext = 'png' if file.content_type == 'image/png' else 'jpg'
+            else:
+                img = ensure_rgb(apply_exif_orientation(Image.open(file.stream)))
 
-            output = BytesIO()
-            ext, _ = save_for_display(img, output)
-            output.seek(0)
-            raw = output.read()
+                dw = request.form.get('device_width', type=int)
+                dh = request.form.get('device_height', type=int)
+
+                if dw and dh:
+                    img = ImageOps.fit(img, (dw, dh), Image.LANCZOS)
+
+                output = BytesIO()
+                ext, _ = save_for_display(img, output)
+                output.seek(0)
+                raw = output.read()
 
         def _upload():
             client = InkJoyClient(session['server_url'], session['token'])
-            return client.publish_image(device_id, raw, filename=f'image.{ext}')
+            return client.publish_image(
+                device_id, raw, filename=f'image.{ext}',
+                adjust=adjust, timezone=_publish_timezone(),
+            )
 
         result = _call_inkjoy(_upload)
         return jsonify({'success': True, 'result': result})
@@ -971,6 +1032,11 @@ def api_schedules_create():
         return _json_error('error.missing_body')
     data['account_id'] = account_id
 
+    resize_mode = _normalize_resize_mode(data.get('resize_mode'), default='crop')
+    if resize_mode is None:
+        return _json_error('error.resize_invalid')
+    data['resize_mode'] = resize_mode
+
     device_id = data.get('device_id')
     schedule_time = data.get('schedule_time')
 
@@ -1002,6 +1068,12 @@ def api_schedules_update(sid):
     data = request.get_json()
     if not data:
         return _json_error('error.missing_body')
+
+    if 'resize_mode' in data:
+        resize_mode = _normalize_resize_mode(data.get('resize_mode'))
+        if resize_mode is None:
+            return _json_error('error.resize_invalid')
+        data['resize_mode'] = resize_mode
 
     if 'schedule_time' in data:
         schedule = get_schedule(sid, account_id=account_id)
